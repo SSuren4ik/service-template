@@ -1,0 +1,17 @@
+# Reverse proxy of the service.
+#
+# Only the API and the probes are published: `/docs` stays internal, so the
+# OpenAPI document is not reachable from the public hostname.
+
+{$DOMAIN} {
+	encode gzip
+
+	@api path /v1/* /health /health/ready
+	handle @api {
+		reverse_proxy app:3000
+	}
+
+	handle {
+		respond "not found" 404
+	}
+}

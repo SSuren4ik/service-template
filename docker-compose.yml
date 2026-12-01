@@ -1,0 +1,93 @@
+name: service-template
+
+# Production-shaped stack for one host: Caddy terminates TLS, while the app and
+# Postgres live only on the compose network. Application secrets come from the
+# host `.env` at runtime and are never baked into the image.
+
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "5"
+
+services:
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    init: true
+    # `.env` is optional at parse time so `docker compose config` works without
+    # secrets; a production start fails fast in config validation when required
+    # values are missing.
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      NODE_ENV: production
+      PORT: "3000"
+      # The app always reaches the database over the compose network, even if
+      # the host `.env` carries a localhost DATABASE_URL for `npm run start:dev`.
+      DATABASE_URL: postgresql://service:${POSTGRES_PASSWORD:-service_dev_password}@postgres:5432/service
+    depends_on:
+      postgres:
+        condition: service_healthy
+    # No `ports`: only Caddy is published. The API is reachable through TLS.
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://127.0.0.1:3000/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))",
+        ]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      # Migrations run before listen().
+      start_period: 60s
+    # Let in-flight requests finish and shutdown hooks run.
+    stop_grace_period: 30s
+    logging: *default-logging
+
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: service
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-service_dev_password}
+      POSTGRES_DB: service
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    # No `ports`: the database is not reachable from the host or the internet.
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U service -d service"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    logging: *default-logging
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    ports:
+      - "${HTTP_PORT:-80}:80"
+      - "${HTTPS_PORT:-443}:443"
+      - "${HTTPS_PORT:-443}:443/udp"
+    environment:
+      # Public hostname. `localhost` (the default) uses Caddy's internal CA and
+      # is enough for a local smoke test.
+      DOMAIN: ${DOMAIN:-localhost}
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      app:
+        condition: service_healthy
+    logging: *default-logging
+
+volumes:
+  postgres_data:
+  caddy_data:
+  caddy_config:
