@@ -23,6 +23,17 @@ coverage/
 # local database dumps
 backups/
 
+# agent workflow and agent-facing docs stay local (ADR-011)
+# Tracked: code, tests, infra configs, README.md. Everything agent-related:
+issues/
+docs/
+.adr/
+.opencode/
+.orch/
+opencode.json
+AGENTS.md
+PROJECT_CONTEXT.md
+
 # editor / OS
 .vscode/
 .idea/
